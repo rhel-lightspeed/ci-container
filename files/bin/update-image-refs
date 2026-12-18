@@ -8,9 +8,11 @@ import re
 import sys
 import typing as t
 import urllib.request
+
 from functools import cached_property
 from pathlib import Path
 from urllib.error import HTTPError
+from urllib.error import URLError
 
 
 def parse_from_line(line: str) -> tuple[str, ...] | None:
@@ -44,7 +46,7 @@ def fetch_tags(
         try:
             with urllib.request.urlopen(url, timeout=30) as response:
                 data = json.loads(response.read().decode())
-        except HTTPError as err:
+        except (HTTPError, URLError) as err:
             sys.exit(f"Error fetching tags from {url}: {err}")
 
         current_tags = data.get("tags", [])
@@ -66,15 +68,15 @@ def fetch_tags(
 def get_digest(registry: str, image: str, tag: str) -> str:
     # Setting the header here is what gives the latest image hash.
     url = f"https://{registry}/v2/{image}/manifests/{tag}"
-    request = urllib.request.Request(
-        url, headers={"Accept": "application/vnd.oci.image.index.v1+json"}
-    )
+    request = urllib.request.Request(url, headers={"Accept": "application/vnd.oci.image.index.v1+json"})
 
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
             digest = response.getheader("Docker-Content-Digest")
     except HTTPError as err:
         sys.exit(str(err))
+    except URLError:
+        sys.exit(f"Unable to fetch {url}.")
 
     if digest is None:
         raise ValueError(f"Unable to find digest for {registry}/{image}:{tag}.")
@@ -94,9 +96,7 @@ def extract_version_timestamp(tag: str) -> tuple[str, int]:
     return tag, 0
 
 
-def find_latest_tag(
-    current_tag: str, version: str, timestamp: int, tags: list[str]
-) -> str:
+def find_latest_tag(current_tag: str, version: str, timestamp: int, tags: list[str]) -> str:
     current_version = version
     latest_ts = timestamp
     latest_tag = current_tag
@@ -122,9 +122,7 @@ def realpath(path: str) -> Path:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Update base images in container files to latest tags"
-    )
+    parser = argparse.ArgumentParser(description="Update base images in container files to latest tags")
     parser.add_argument(
         "directory",
         nargs="?",
@@ -281,7 +279,6 @@ class ImageUpdater:
                 for image, old_tag, new_tag in updates:
                     print(f"  ↳{image}:{old_tag} → {new_tag}")
                     self.total_updates += 1
-
         if self.total_updates == 0:
             print("All base images are up to date")
         else:
